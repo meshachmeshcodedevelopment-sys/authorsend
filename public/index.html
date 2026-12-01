@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AuthorSend: personalized outreach to authors</title>
+<meta name="description" content="Upload your author leads and AuthorSend writes a personalized email for each one, then lets you send them in one click. Developed by MeshCode." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff5a1f'/%3E%3Ctext x='32' y='42' font-family='Arial' font-weight='800' font-size='26' text-anchor='middle' fill='white'%3EAS%3C/text%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<!-- ================= AUTH ================= -->
+<div id="authView" class="auth" hidden>
+  <div class="auth-side">
+    <a class="brand" href="#"><span class="logo">AS</span>AuthorSend</a>
+    <h1>Every author gets an email written <em>for their book.</em></h1>
+    <p class="lede">Upload the leads from AuthorHunter. AuthorSend writes a personalized message for each author, short or long, for any season, and you send it in one click.</p>
+    <ul class="ticks">
+      <li>Reads your AuthorHunter CSV: name, book, genre, reviews, website</li>
+      <li>Short hook-first emails or your full long-form author pitch</li>
+      <li>Christmas, New Year, Valentine's, summer, Halloween, Black Friday and more</li>
+      <li>Log in on any device and pick up exactly where you stopped</li>
+    </ul>
+  </div>
+  <div class="auth-card">
+    <div class="seg">
+      <button type="button" class="on" data-auth="login">Log in</button>
+      <button type="button" data-auth="signup">Sign up</button>
+    </div>
+    <form id="authForm">
+      <label for="authEmail">Email</label>
+      <input id="authEmail" type="email" autocomplete="email" required placeholder="you@example.com" />
+      <label for="authPw">Password</label>
+      <input id="authPw" type="password" autocomplete="current-password" required minlength="6" placeholder="At least 6 characters" />
+      <button id="authBtn" class="btn primary wide" type="submit">Log in</button>
+      <p id="authMsg" class="msg" role="status"></p>
+    </form>
+    <p class="alt">Just trying it? <a href="#" id="localBtn">Use it on this device only</a> (no account, no sync).</p>
+  </div>
+  <footer class="foot">Developed by <a href="https://x.com/meshcode2" target="_blank" rel="noopener">MeshCode</a></footer>
+</div>
+
+<!-- ================= APP ================= -->
+<div id="appView" hidden>
+  <header class="top">
+    <div class="wrap row">
+      <a class="brand" href="#"><span class="logo">AS</span>AuthorSend</a>
+      <nav class="tabs">
+        <button class="on" data-tab="send">Send</button>
+        <button data-tab="leads">Leads</button>
+        <button data-tab="board">Leaderboard</button>
+        <button data-tab="settings">Settings</button>
+        <button data-tab="admin" id="adminTab" hidden>Admin</button>
+      </nav>
+      <div class="me">
+        <button id="syncPill" class="pill" title="Click to sync now">…</button>
+        <span id="who" class="who"></span>
+        <button id="logoutBtn" class="btn sm ghost">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- SEND -->
+    <section id="view-send" class="view">
+      <div class="panel progress">
+        <div class="prow">
+          <label class="inline-label">List <select id="listSel"></select></label>
+          <div id="progText" class="ptext"></div>
+        </div>
+        <div class="bar big"><i id="progFill"></i></div>
+        <div class="prow small">
+          <span id="progSub"></span>
+          <span id="senderInfo"></span>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="group">
+          <span class="lbl">Message</span>
+          <div class="seg">
+            <button data-len="short">Short</button>
+            <button data-len="long">Long</button>
+          </div>
+        </div>
+        <div class="group">
+          <label class="lbl" for="seasonSel">Season</label>
+          <select id="seasonSel"></select>
+        </div>
+        <button id="sendNext" class="btn primary big-btn">Send next</button>
+      </div>
+
+      <div class="toolbar">
+        <div class="seg">
+          <button data-f="pending">Pending</button>
+          <button data-f="sent">Sent</button>
+          <button data-f="skipped">Skipped</button>
+          <button data-f="all">All</button>
+        </div>
+        <input id="q" type="search" placeholder="Search name, book, email or genre" aria-label="Search leads" />
+      </div>
+
+      <div id="queue"></div>
+    </section>
+
+    <!-- LEADS -->
+    <section id="view-leads" class="view" hidden>
+      <div class="panel">
+        <h2>Import leads</h2>
+        <p class="hint">Use the CSV you export from AuthorHunter. AuthorSend reads the Author, Book, Email, Genre, Platform, Reviews and Website columns.</p>
+        <div class="seg">
+          <button class="on" data-imp="file">Upload CSV</button>
+          <button data-imp="paste">Paste list</button>
+        </div>
+        <div id="impFile">
+          <label id="drop" class="drop" for="fileIn">
+            <span id="dropText">Drop your AuthorHunter CSV here, or click to choose</span>
+            <input id="fileIn" type="file" accept=".csv,.txt,text/csv" hidden />
+          </label>
+        </div>
+        <div id="impPaste" hidden>
+          <label for="pasteIn">One author per line: Name, Book, Email (genre optional)</label>
+          <textarea id="pasteIn" rows="6" placeholder="Maren Holloway, The Salt Queen, hello@marenholloway.com, romantasy&#10;Dev Okafor, Midnight Ledger, dev@devokaforwrites.com"></textarea>
+        </div>
+        <div class="row gap">
+          <div class="grow">
+            <label for="listName">List name</label>
+            <input id="listName" placeholder="e.g. Romance authors, Dec" />
+          </div>
+          <label class="check self-end"><input id="dedupe" type="checkbox" checked /> Skip emails already in my lists</label>
+        </div>
+        <button id="importBtn" class="btn primary">Import leads</button>
+        <p id="impMsg" class="msg" role="status"></p>
+      </div>
+
+      <div class="panel">
+        <h2>Your lists</h2>
+        <div id="lists"></div>
+      </div>
+    </section>
+
+    <!-- LEADERBOARD -->
+    <section id="view-board" class="view" hidden>
+      <div class="panel">
+        <div class="row between">
+          <div><h2>Leaderboard</h2><p class="hint">Ranked by emails sent. Your name comes from Settings → Your name.</p></div>
+          <button id="boardRefresh" class="btn sm ghost">Refresh</button>
+        </div>
+        <div id="board"></div>
+      </div>
+    </section>
+
+    <!-- ADMIN -->
+    <section id="view-admin" class="view" hidden>
+      <div class="tiles" id="adminTiles"></div>
+      <div class="panel">
+        <div class="row between">
+          <h2>Waiting for approval</h2>
+          <button id="adminRefresh" class="btn sm ghost">Refresh</button>
+        </div>
+        <div id="pendingList"></div>
+      </div>
+      <div class="panel">
+        <div class="row between gap">
+          <h2>All users</h2>
+          <input id="userSearch" type="search" placeholder="Search by email" aria-label="Search users" class="narrow" />
+        </div>
+        <div id="userList"></div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view" hidden>
+      <div class="panel">
+        <h2>Your details</h2>
+        <p class="hint">Used to sign every message.</p>
+        <div class="grid2">
+          <div><label for="setName">Your name</label><input id="setName" placeholder="Meshach Abah" /></div>
+          <div><label for="setBrand">Brand / agency</label><input id="setBrand" placeholder="MeshCode" /></div>
+        </div>
+        <label for="setSig">Extra signature lines</label>
+        <textarea id="setSig" rows="2" placeholder="Website, WhatsApp, portfolio link"></textarea>
+        <label for="setIntro">Your intro for long messages (optional)</label>
+        <textarea id="setIntro" rows="3" placeholder="Leave empty to use: I'm [name], a professional book marketer at [brand]…"></textarea>
+      </div>
+
+      <div class="panel">
+        <h2>Services you offer</h2>
+        <p class="hint">Messages only pitch the services you tick. Long messages list up to five, matched to each author's gaps.</p>
+        <div id="svcList" class="checks"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Sending</h2>
+        <label for="setSenders">Sender Gmail accounts (one per line, optional)</label>
+        <textarea id="setSenders" rows="4" placeholder="you@gmail.com&#10;yourbrand.outreach@gmail.com"></textarea>
+        <p class="hint">Gmail opens in the account whose turn it is. Each account must be signed in to Gmail in this browser.</p>
+        <div class="grid2">
+          <div><label for="setRotate">Switch account every</label><input id="setRotate" type="number" min="1" /></div>
+          <div><label for="setVia">Open messages in</label>
+            <select id="setVia"><option value="gmail">Gmail</option><option value="mailto">My default email app</option></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Account</h2>
+        <p id="acctEmail" class="hint"></p>
+      </div>
+
+      <button id="saveSettings" class="btn primary">Save settings</button>
+    </section>
+  </main>
+
+  <footer class="foot">Developed by <a href="https://x.com/meshcode2" target="_blank" rel="noopener">MeshCode</a></footer>
+</div>
+
+<!-- editor -->
+<div id="editor" class="modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="edTitle">
+    <h3 id="edTitle">Edit message</h3>
+    <label for="edSubject">Subject</label>
+    <input id="edSubject" />
+    <label for="edBody">Message</label>
+    <textarea id="edBody" rows="16"></textarea>
+    <div class="row gap end">
+      <button id="edReset" class="btn ghost">Use generated message</button>
+      <button id="edCancel" class="btn ghost">Cancel</button>
+      <button id="edSave" class="btn primary">Save</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

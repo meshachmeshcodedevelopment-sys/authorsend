@@ -1,0 +1,10 @@
+{
+  "name": "authorsend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AuthorSend by MeshCode: personalized author outreach with click-to-send and cross-device sync",
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}
