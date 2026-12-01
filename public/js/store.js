@@ -42,7 +42,8 @@ function normalize(d) {
   return out;
 }
 
-const RANK = { sent: 3, skipped: 2, pending: 1 };
+// which copy of a lead wins when two devices disagree
+const RANK = { sent: 4, skipped: 3, pending: 2, no_email: 1, needs_email: 0 };
 
 // Combine two copies of the data after two devices saved at the same time.
 // Nothing sent is ever lost: a lead counts as sent if either copy sent it.
@@ -57,8 +58,9 @@ export function mergeData(mine, theirs) {
       const p = leads.get(x.id);
       if (!p) leads.set(x.id, x);
       else {
-        const win = (RANK[x.status] || 0) >= (RANK[p.status] || 0) ? x : p;
-        leads.set(x.id, { ...p, ...x, status: win.status, sentAt: win.sentAt || p.sentAt || x.sentAt, sentFrom: win.sentFrom || p.sentFrom || x.sentFrom });
+        const xWins = (RANK[x.status] || 0) >= (RANK[p.status] || 0);
+        const win = xWins ? x : p, lose = xWins ? p : x;
+        leads.set(x.id, { ...lose, ...win, email: win.email || lose.email, sentAt: win.sentAt || lose.sentAt, sentFrom: win.sentFrom || lose.sentFrom });
       }
     }
     lists.set(l.id, { ...prev, ...l, leads: [...leads.values()] });
@@ -128,7 +130,12 @@ export class Store {
     });
     const out = await res.json().catch(() => ({}));
     if (res.status === 401 || (res.status === 403 && path !== 'admin')) { this.logout(); this.onSessionEnd(out.error); throw new Error(out.error || 'Please log in again.'); }
-    if (!res.ok) throw new Error(out.error || `Something went wrong (${res.status}).`);
+    if (!res.ok) {
+      const err = new Error(out.error || `Something went wrong (${res.status}).`);
+      err.status = res.status;
+      err.data = out;
+      throw err;
+    }
     return out;
   }
 
