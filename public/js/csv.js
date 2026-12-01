@@ -65,29 +65,37 @@ export function leadsFromCSV(text) {
   for (const [key, names] of Object.entries(COLS)) {
     idx[key] = header.findIndex((h) => names.includes(h));
   }
-  if (idx.email < 0) {
-    return { leads: [], error: `No "Email" column found. Columns in your file: ${rows[0].join(', ')}` };
+  if (idx.email < 0 && idx.website < 0) {
+    return { leads: [], error: `No "Email" or "Website" column found. Columns in your file: ${rows[0].join(', ')}` };
   }
   const get = (r, k) => (idx[k] >= 0 ? String(r[idx[k]] ?? '').trim() : '');
   const leads = [];
+  let noContact = 0;
   for (const r of rows.slice(1)) {
-    const emailCell = get(r, 'email');
-    const m = emailCell.match(EMAIL_RE);
-    if (!m) continue;
+    const m = get(r, 'email').match(EMAIL_RE);
+    const website = cleanUrl(get(r, 'website'));
+    // keep rows with an email, or a website we can check for one
+    if (!m && !website) { noContact++; continue; }
     leads.push({
       name: get(r, 'name'),
       firstName: get(r, 'firstName'),
       book: get(r, 'book'),
-      email: m[0].toLowerCase(),
+      email: m ? m[0].toLowerCase() : '',
       genre: get(r, 'genre'),
       platform: get(r, 'platform'),
       reviews: get(r, 'reviews'),
       ratings: get(r, 'ratings'),
-      website: get(r, 'website'),
+      website,
       type: get(r, 'type'),
     });
   }
-  return { leads, error: leads.length ? '' : 'No rows with a valid email were found.' };
+  return { leads, noContact, error: leads.length ? '' : 'No rows with an email or a website were found.' };
+}
+
+const URL_RE = /^(https?:\/\/)?(localhost|([a-z0-9-]+\.)+[a-z]{2,})(:\d+)?(\/\S*)?$/i;
+function cleanUrl(u) {
+  const s = String(u || '').trim();
+  return URL_RE.test(s) && !s.includes('@') ? s : '';
 }
 
 // Pasted lines: "Name, Book, Email" or "Name, Book, Email, Genre" (any order: the email is detected)
@@ -97,12 +105,14 @@ export function leadsFromPaste(text) {
     if (!line.trim()) continue;
     const parts = line.split(/\t|,|;|\|/).map((p) => p.trim()).filter(Boolean);
     const ei = parts.findIndex((p) => EMAIL_RE.test(p));
-    if (ei < 0) continue;
-    const email = parts[ei].match(EMAIL_RE)[0].toLowerCase();
-    const rest = parts.filter((_, i) => i !== ei);
-    leads.push({ name: rest[0] || '', book: rest[1] || '', email, genre: rest[2] || '', firstName: '', platform: '', reviews: '', ratings: '', website: '', type: '' });
+    const wi = parts.findIndex((p, i) => i !== ei && cleanUrl(p));
+    if (ei < 0 && wi < 0) continue;
+    const email = ei >= 0 ? parts[ei].match(EMAIL_RE)[0].toLowerCase() : '';
+    const website = wi >= 0 ? cleanUrl(parts[wi]) : '';
+    const rest = parts.filter((_, i) => i !== ei && i !== wi);
+    leads.push({ name: rest[0] || '', book: rest[1] || '', email, website, genre: rest[2] || '', firstName: '', platform: '', reviews: '', ratings: '', type: '' });
   }
-  return { leads, error: leads.length ? '' : 'No lines with an email were found. Use: Name, Book, Email' };
+  return { leads, noContact: 0, error: leads.length ? '' : 'No lines with an email or website were found. Use: Name, Book, Email or Name, Book, Website' };
 }
 
 export function toCSV(leads) {
