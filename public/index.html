@@ -77,6 +77,13 @@
           <span id="progSub"></span>
           <span id="senderInfo"></span>
         </div>
+        <div id="crawlBox" class="crawl" hidden>
+          <div class="prow small">
+            <span id="crawlText"></span>
+            <button id="crawlToggle" class="btn sm ghost">Pause checking</button>
+          </div>
+          <div class="bar"><i id="crawlFill"></i></div>
+        </div>
       </div>
 
       <div class="toolbar">
@@ -99,6 +106,8 @@
           <button data-f="pending">Pending</button>
           <button data-f="sent">Sent</button>
           <button data-f="skipped">Skipped</button>
+          <button data-f="needs_email">Checking</button>
+          <button data-f="no_email">No email</button>
           <button data-f="all">All</button>
         </div>
         <input id="q" type="search" placeholder="Search name, book, email or genre" aria-label="Search leads" />
@@ -111,7 +120,7 @@
     <section id="view-leads" class="view" hidden>
       <div class="panel">
         <h2>Import leads</h2>
-        <p class="hint">Use the CSV you export from AuthorHunter. AuthorSend reads the Author, Book, Email, Genre, Platform, Reviews and Website columns.</p>
+        <p class="hint">Upload your whole lead list. Authors with an email go straight to Send. Authors with a website but no email get their website checked automatically for one.</p>
         <div class="seg">
           <button class="on" data-imp="file">Upload CSV</button>
           <button data-imp="paste">Paste list</button>
@@ -123,7 +132,7 @@
           </label>
         </div>
         <div id="impPaste" hidden>
-          <label for="pasteIn">One author per line: Name, Book, Email (genre optional)</label>
+          <label for="pasteIn">One author per line: Name, Book, Email, or Name, Book, Website</label>
           <textarea id="pasteIn" rows="6" placeholder="Maren Holloway, The Salt Queen, hello@marenholloway.com, romantasy&#10;Dev Okafor, Midnight Ledger, dev@devokaforwrites.com"></textarea>
         </div>
         <div class="row gap">
