@@ -19,6 +19,10 @@ let shown = PAGE;
 let expanded = new Set();
 let editingId = null;
 let authMode = 'login';
+let crawling = false;
+let crawlPaused = false;
+let crawlNote = '';
+const CRAWL_BATCH = 8;
 
 // ---------- boot ----------
 store.onStatus = setSync;
@@ -90,6 +94,7 @@ async function enterApp() {
   fillSettings();
   renderAll();
   showTab(D.lists.length ? 'send' : 'leads');
+  runCrawl();
 }
 
 // ---------- sync pill ----------
@@ -129,6 +134,11 @@ function bindApp() {
   $$('[data-f]').forEach((b) => (b.onclick = () => { filter = b.dataset.f; shown = PAGE; renderSend(); }));
   $('#q').oninput = (e) => { query = e.target.value.toLowerCase().trim(); shown = PAGE; renderQueue(); };
   $('#sendNext').onclick = sendNext;
+  $('#crawlToggle').onclick = () => {
+    crawlPaused = !crawlPaused;
+    if (!crawlPaused) { crawlNote = ''; runCrawl(); }
+    renderCrawl();
+  };
   $('#queue').addEventListener('click', onQueueClick);
 
   // leads view
@@ -221,7 +231,8 @@ function renderSend() {
   $('#seasonSel').value = D.settings.season || 'auto';
 
   // progress
-  const leads = list ? list.leads : [];
+  const all = list ? list.leads : [];
+  const leads = all.filter((l) => l.status === 'pending' || l.status === 'sent' || l.status === 'skipped');
   const sent = leads.filter((l) => l.status === 'sent').length;
   const skipped = leads.filter((l) => l.status === 'skipped').length;
   const total = leads.length;
@@ -230,7 +241,7 @@ function renderSend() {
   $('#progFill').style.width = `${pct}%`;
   $('#progText').innerHTML = total
     ? `<b>${sent.toLocaleString()}</b> of ${total.toLocaleString()} sent <span>${pct}%</span>`
-    : 'Import a list to start';
+    : all.length ? 'Checking websites for emails…' : 'Import a list to start';
   $('#progSub').textContent = total ? `${(total - done).toLocaleString()} left · ${skipped} skipped · ${(D.sentByDay[today()]?._all || 0)} sent today` : '';
 
   const s = currentSender();
@@ -245,7 +256,108 @@ function renderSend() {
   $('#sendNext').textContent = next ? `Send next: ${next.name || next.email}` : total ? 'All done 🎉' : 'Send next';
 
   $$('[data-f]').forEach((b) => b.classList.toggle('on', b.dataset.f === filter));
+  renderCrawl();
   renderQueue();
+}
+
+// ---------- website check (crawl) ----------
+function crawlCounts(list) {
+  const leads = list ? list.leads : [];
+  const waiting = leads.filter((l) => l.status === 'needs_email').length;
+  const found = leads.filter((l) => l.foundOnSite).length;
+  const none = leads.filter((l) => l.status === 'no_email').length;
+  return { waiting, found, none, total: waiting + found + none };
+}
+
+function renderCrawl() {
+  if (!D) return;
+  const box = $('#crawlBox');
+  const c = crawlCounts(activeList());
+  if (!c.total) { box.hidden = true; return; }
+  box.hidden = false;
+  const done = c.found + c.none;
+  $('#crawlFill').style.width = `${Math.round((done / c.total) * 100)}%`;
+  const u = D.crawlUsage && D.crawlUsage.day === new Date().toISOString().slice(0, 10) ? D.crawlUsage : null;
+  const quota = store.isAdmin ? '' : u && u.limit ? ` · ${u.used}/${u.limit} websites checked today` : '';
+  let state;
+  if (store.local) state = 'Website checking needs an account. Log in to use it.';
+  else if (!c.waiting) state = 'Website check finished.';
+  else if (crawlNote) state = crawlNote;
+  else if (crawlPaused) state = 'Paused.';
+  else state = 'Checking websites…';
+  $('#crawlText').innerHTML = `${esc(state)} <b>${done}</b> of ${c.total} checked · <b>${c.found}</b> emails found · ${c.none} without email${esc(quota)}`;
+  $('#crawlToggle').hidden = !c.waiting || store.local;
+  $('#crawlToggle').textContent = crawlPaused ? 'Resume checking' : 'Pause checking';
+}
+
+function nextCrawlBatch() {
+  const order = [activeList(), ...D.lists].filter(Boolean);
+  const batch = [];
+  for (const l of order) for (const x of l.leads) {
+    if (x.status === 'needs_email' && !batch.includes(x)) batch.push(x);
+    if (batch.length >= CRAWL_BATCH) return batch;
+  }
+  return batch;
+}
+
+async function runCrawl() {
+  if (crawling || store.local || !D) return;
+  crawling = true;
+  try {
+    while (!crawlPaused && D) {
+      const batch = nextCrawlBatch();
+      if (!batch.length) break;
+      renderCrawl();
+      let out;
+      try {
+        out = await store.api('crawl', {
+          method: 'POST',
+          body: JSON.stringify({ sites: batch.map((l) => ({ id: l.id, url: l.website, name: l.name })) }),
+        });
+      } catch (e) {
+        crawlNote = e.data && e.data.limitReached ? e.message : `Paused: ${e.message}`;
+        if (e.data && e.data.limitReached) D.crawlUsage = { day: new Date().toISOString().slice(0, 10), used: e.data.used, limit: e.data.limit };
+        crawlPaused = !(e.data && e.data.limitReached); // limit: wait for tomorrow; other errors: user can resume
+        break;
+      }
+      if (!D) break;
+      const known = new Set();
+      for (const l of D.lists) for (const x of l.leads) if (x.email) known.add(x.email);
+      for (const r of out.results || []) {
+        const lead = batch.find((x) => x.id === r.id);
+        if (!lead) continue;
+        if (r.status === 'found') {
+          const email = r.emails.find((e) => !known.has(e));
+          lead.foundOnSite = true;
+          if (email) {
+            lead.email = email;
+            lead.otherEmails = r.emails.filter((e) => e !== email);
+            lead.status = 'pending';
+            known.add(email);
+          } else {
+            lead.email = r.emails[0];
+            lead.status = 'skipped';
+            lead.note = 'Email already in your lists';
+          }
+        } else if (r.status === 'no_email') {
+          lead.status = 'no_email';
+          lead.contactUrl = r.contactUrl || '';
+          lead.note = r.reason || 'No email on the website';
+        } else {
+          lead.tries = (lead.tries || 0) + 1;
+          if (lead.tries >= 2) { lead.status = 'no_email'; lead.note = 'Website was too slow to load'; }
+        }
+      }
+      D.crawlUsage = { day: new Date().toISOString().slice(0, 10), used: out.used, limit: out.limit };
+      crawlNote = '';
+      store.change();
+      renderSend();
+      renderLists();
+    }
+  } finally {
+    crawling = false;
+    renderCrawl();
+  }
 }
 
 function filteredLeads() {
@@ -256,7 +368,25 @@ function filteredLeads() {
     (!query || `${l.name} ${l.book} ${l.email} ${l.genre}`.toLowerCase().includes(query)));
 }
 
+function siteCard(l) {
+  const site = l.website ? (/^https?:/i.test(l.website) ? l.website : `https://${l.website}`) : '';
+  const meta = [l.book && `"${esc(l.book)}"`, l.genre && esc(l.genre), l.platform && esc(l.platform)].filter(Boolean).join(' · ');
+  const st = l.status === 'needs_email' ? '<span class="st check">Checking website</span>' : '<span class="st none">No email found</span>';
+  return `
+  <article class="lead ${l.status}" data-id="${l.id}">
+    <div class="lhead"><div><b>${esc(l.name || l.website)}</b><div class="meta">${meta}</div></div>${st}</div>
+    ${site ? `<div class="site"><a href="${esc(site)}" target="_blank" rel="noopener">${esc(l.website)}</a></div>` : ''}
+    ${l.note ? `<div class="note">${esc(l.note)}</div>` : ''}
+    <div class="acts">
+      ${l.contactUrl ? `<a class="btn sm" href="${esc(l.contactUrl)}" target="_blank" rel="noopener">Open contact page</a>` : ''}
+      ${l.status === 'no_email' ? '<button class="btn sm" data-a="recheck">Check again</button>' : ''}
+      <button class="btn sm" data-a="addemail">Add email</button>
+    </div>
+  </article>`;
+}
+
 function leadCard(l) {
+  if (l.status === 'needs_email' || l.status === 'no_email') return siteCard(l);
   const msg = buildMessage(l, D.settings);
   const open = expanded.has(l.id);
   const meta = [l.book && `"${esc(l.book)}"`, l.genre && esc(l.genre), l.platform && esc(l.platform),
@@ -327,6 +457,7 @@ function markSent(lead, from) {
 }
 
 function sendLead(lead) {
+  if (!lead.email) return;
   const msg = buildMessage(lead, D.settings);
   const from = openCompose(lead, msg);
   markSent(lead, from);
@@ -356,7 +487,24 @@ async function onQueueClick(e) {
     try { await navigator.clipboard.writeText(`To: ${lead.email}\nSubject: ${m.subject}\n\n${m.body}`); toast('Copied'); }
     catch { toast('Copy failed. Select the text and copy it instead.'); }
   } else if (a === 'skip') { lead.status = 'skipped'; store.change(); renderSend(); }
-  else if (a === 'reset') {
+  else if (a === 'recheck') {
+    lead.status = 'needs_email'; lead.tries = 0; delete lead.note;
+    crawlPaused = false; crawlNote = '';
+    store.change(); renderSend(); runCrawl();
+  } else if (a === 'addemail') {
+    const card = btn.closest('.lead');
+    if (card.querySelector('.addrow')) return;
+    const row = document.createElement('div');
+    row.className = 'acts addrow';
+    row.innerHTML = '<input type="email" placeholder="author@example.com" aria-label="Author email" style="max-width:280px" /><button class="btn sm primary" data-a="saveemail">Save</button>';
+    card.appendChild(row);
+    row.querySelector('input').focus();
+  } else if (a === 'saveemail') {
+    const v = btn.parentElement.querySelector('input').value.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) { toast('Enter a valid email'); return; }
+    lead.email = v; lead.status = 'pending'; delete lead.note;
+    store.change(); renderSend(); toast('Added to Pending');
+  } else if (a === 'reset') {
     if (lead.status === 'sent') D.totalSent = Math.max(0, (D.totalSent || 0) - 1);
     lead.status = 'pending'; delete lead.sentAt; delete lead.sentFrom;
     store.change(); renderSend();
@@ -403,24 +551,30 @@ async function doImport() {
   if (!result.leads.length) { msgEl.textContent = result.error; msgEl.className = 'msg err'; return; }
 
   const dedupe = $('#dedupe').checked;
+  // full address without protocol, www, query or trailing slash (so linktr.ee/a and linktr.ee/b stay separate)
+  const siteKey = (u) => String(u || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
   const known = new Set();
-  if (dedupe) for (const l of D.lists) for (const x of l.leads) known.add(x.email);
+  if (dedupe) for (const l of D.lists) for (const x of l.leads) { if (x.email) known.add(x.email); if (x.website) known.add(siteKey(x.website)); }
   const seen = new Set();
   const fresh = [];
   let dupes = 0;
   for (const x of result.leads) {
-    if (seen.has(x.email) || known.has(x.email)) { dupes++; continue; }
-    seen.add(x.email);
-    fresh.push({ id: uid(), ...x, status: 'pending', seed: 0 });
+    const key = x.email || siteKey(x.website);
+    if (seen.has(key) || known.has(key)) { dupes++; continue; }
+    seen.add(key);
+    fresh.push({ id: uid(), ...x, status: x.email ? 'pending' : 'needs_email', seed: 0 });
   }
-  if (!fresh.length) { msgEl.textContent = `All ${dupes} emails are already in your lists.`; msgEl.className = 'msg err'; return; }
+  if (!fresh.length) { msgEl.textContent = `All ${dupes} leads are already in your lists.`; msgEl.className = 'msg err'; return; }
+  const withEmail = fresh.filter((x) => x.email).length;
+  const toCheck = fresh.length - withEmail;
 
   const name = $('#listName').value.trim() || `List ${new Date().toLocaleDateString()}`;
   const list = { id: uid(), name, createdAt: Date.now(), leads: fresh };
   D.lists.unshift(list);
   D.activeListId = list.id;
   store.change();
-  msgEl.textContent = `Imported ${fresh.length} leads into "${name}"${dupes ? ` (${dupes} duplicates skipped)` : ''}.`;
+  msgEl.textContent = `Imported into "${name}": ${withEmail} with email, ${toCheck} websites to check for an email` +
+    `${result.noContact ? `, ${result.noContact} skipped (no email or website)` : ''}${dupes ? `, ${dupes} duplicates skipped` : ''}.`;
   msgEl.className = 'msg ok';
   pendingFile = null;
   $('#fileIn').value = '';
@@ -430,7 +584,8 @@ async function doImport() {
   renderLists();
   filter = 'pending';
   shown = PAGE;
-  setTimeout(() => showTab('send'), 700);
+  if (toCheck) { crawlPaused = false; crawlNote = ''; runCrawl(); }
+  setTimeout(() => showTab('send'), 1200);
 }
 
 function renderLists() {
@@ -438,10 +593,13 @@ function renderLists() {
   if (!D.lists.length) { $('#lists').innerHTML = '<p class="empty">No lists yet.</p>'; return; }
   $('#lists').innerHTML = D.lists.map((l) => {
     const sent = l.leads.filter((x) => x.status === 'sent').length;
-    const pct = l.leads.length ? Math.round((sent / l.leads.length) * 100) : 0;
+    const checking = l.leads.filter((x) => x.status === 'needs_email').length;
+    const noEmail = l.leads.filter((x) => x.status === 'no_email').length;
+    const sendable = l.leads.length - checking - noEmail;
+    const pct = sendable ? Math.round((sent / sendable) * 100) : 0;
     return `
     <div class="lrow" data-id="${l.id}">
-      <div class="lname"><b>${esc(l.name)}</b><span>${l.leads.length} leads · added ${new Date(l.createdAt).toLocaleDateString()}</span></div>
+      <div class="lname"><b>${esc(l.name)}</b><span>${sendable} with email${checking ? ` · ${checking} being checked` : ''}${noEmail ? ` · ${noEmail} no email` : ''} · added ${new Date(l.createdAt).toLocaleDateString()}</span></div>
       <div class="mini"><div class="bar"><i style="width:${pct}%"></i></div><span>${sent} sent · ${pct}%</span></div>
       <div class="lacts">
         <button class="btn sm primary" data-l="open">Open</button>
@@ -568,7 +726,8 @@ async function renderAdmin() {
       <div class="tile"><b>${totals.users}</b><span>users</span></div>
       <div class="tile ${totals.pending ? 'hot' : ''}"><b>${totals.pending}</b><span>waiting for approval</span></div>
       <div class="tile"><b>${totals.leads.toLocaleString()}</b><span>leads uploaded</span></div>
-      <div class="tile"><b>${totals.sent.toLocaleString()}</b><span>emails sent</span></div>`;
+      <div class="tile"><b>${totals.sent.toLocaleString()}</b><span>emails sent</span></div>
+      <div class="tile"><b>${(totals.checkedToday || 0).toLocaleString()}</b><span>websites checked today</span></div>`;
     const pending = users.filter((u) => u.status === 'pending');
     $('#pendingList').innerHTML = pending.length
       ? pending.map((u) => `
@@ -594,7 +753,7 @@ function renderUsers() {
     <div class="urow" data-email="${esc(u.email)}">
       <span class="em">${esc(u.email)}<small>${u.displayName ? esc(u.displayName) + ' · ' : ''}joined ${new Date(u.createdAt).toLocaleDateString()} · active ${ago(u.lastActive)}</small></span>
       <span class="ust ${u.status}">${u.status === 'admin' ? 'Admin' : u.status[0].toUpperCase() + u.status.slice(1)}</span>
-      <span class="nums">${u.leads.toLocaleString()} leads · ${u.sent.toLocaleString()} sent</span>
+      <span class="nums">${u.leads.toLocaleString()} leads · ${u.sent.toLocaleString()} sent · ${(u.checkedToday || 0)} sites today${u.status === 'admin' ? '' : '/200'}</span>
       <span class="uacts">${u.status === 'admin' ? '' : `
         ${u.status === 'suspended'
           ? '<button class="btn sm" data-act="unsuspend">Unsuspend</button>'
